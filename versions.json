@@ -1,0 +1,35 @@
+{
+  "engines": {
+    "4.7.2.stable": {
+      "wasm_size": 39514754,
+      "gz_size": 10054758
+    }
+  },
+  "builds": [
+    {
+      "key": "web-1",
+      "title": "First browser build",
+      "date": "2026-12-22",
+      "engine": "4.7.2.stable",
+      "pck_size": 226553752,
+      "parts": [
+        {
+          "file": "game-aa.gz",
+          "size": 61801004
+        },
+        {
+          "file": "game-ab.gz",
+          "size": 63363947
+        },
+        {
+          "file": "game-ac.gz",
+          "size": 74444514
+        },
+        {
+          "file": "game-ad.gz",
+          "size": 22040
+        }
+      ]
+    }
+  ]
+}

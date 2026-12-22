@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Displacement Series</title>
+<meta name="description" content="A 90-second first-person train ride between two safe zones. Plays in the browser.">
+<link rel="icon" href="icon.png">
+<style>
+/* A transit notice: painted carriage steel, and one lit display strip like the one above the train door. */
+:root { --steel:#1d2224; --panel:#262c2f; --rule:#3d4649; --text:#e6e4dc; --dim:#a7aba6; --led:#ffab4a; --seat:#2f63b8; color-scheme:dark; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+html,body { height:100%; margin:0; }
+body { background:var(--steel); color:var(--text); font:17px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif; overflow:hidden; }
+#canvas { position:fixed; inset:0; width:100%; height:100%; display:block; background:#000; outline:none; }
+.cover { position:fixed; inset:0; overflow-y:auto; background:var(--steel); padding:32px max(20px,env(safe-area-inset-right)) 56px max(20px,env(safe-area-inset-left)); }
+.sheet { max-width:880px; margin:0 auto; display:grid; gap:24px; }
+.view { display:block; width:100%; aspect-ratio:16/9; object-fit:cover; background:#000; }
+.led { background:#0b0d0e; color:var(--led); font:700 15px/1 ui-monospace,Menlo,Consolas,monospace; letter-spacing:.14em; padding:14px 18px; text-transform:uppercase; display:flex; flex-wrap:wrap; gap:8px 28px; justify-content:space-between; }
+h1 { font-size:clamp(34px,7vw,60px); line-height:1; letter-spacing:-.02em; margin:0 0 12px; text-wrap:balance; }
+p { margin:0; max-width:62ch; }
+.go { display:flex; flex-wrap:wrap; gap:14px 20px; align-items:center; }
+button { font:inherit; cursor:pointer; }
+#start { background:var(--seat); color:#fff; border:0; font-weight:700; font-size:20px; padding:14px 30px; }
+#start:hover:not(:disabled) { background:#3c73cd; }
+#start:disabled { background:var(--panel); color:var(--dim); cursor:default; }
+button:focus-visible,a:focus-visible,select:focus-visible { outline:3px solid var(--led); outline-offset:3px; }
+.dim { color:var(--dim); font-size:15px; }
+.bar { height:6px; background:var(--panel); } .bar i { display:block; height:100%; width:0; background:var(--led); }
+#error { background:#4a1f1b; padding:12px 16px; }
+dl { display:grid; grid-template-columns:max-content 1fr; gap:6px 20px; margin:0; padding:18px 0; border-block:1px solid var(--rule); }
+dt { font-weight:700; } dd { margin:0; color:var(--dim); }
+a { color:var(--led); }
+select { font:inherit; background:var(--panel); color:var(--text); border:1px solid var(--rule); padding:10px; }
+#full { position:fixed; right:12px; top:12px; background:rgba(11,13,14,.7); color:var(--text); border:0; padding:8px 12px; font-size:14px; }
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" hidden>This game needs a browser with canvas support.</canvas>
+<button id="full" type="button" hidden>Fullscreen</button>
+<main class="cover" id="cover"><div class="sheet">
+  <img class="view" src="ride.jpg" alt="Inside a train carriage, with a crowd pressed against the fence outside the windows">
+  <div class="led"><span>Line 3</span><span>Safe Zone 7 → Safe Zone 9</span></div>
+  <div><h1>Displacement Series</h1>
+  <p>Ride a sealed train from one safe zone to the next, and look out at the people who live between them. It takes about 90 seconds.</p></div>
+  <div class="go"><button id="start" type="button" disabled>Board the train</button><select id="pick" aria-label="Build" hidden></select><span class="dim" id="status" role="status">Loading</span></div>
+  <div class="bar" id="bar" hidden><i id="fill"></i></div>
+  <p id="error" role="alert" hidden></p>
+  <dl><dt>Mouse</dt><dd>Look around (click first, or hold and drag)</dd><dt>W A S D</dt><dd>Walk the carriage</dd><dt>R</dt><dd>Restart the ride</dd><dt>Esc</dt><dd>Free the mouse, then again for the menu</dd></dl>
+  <p class="dim">Needs a computer with a keyboard, a mouse and a reasonably good graphics chip. Headphones help. The menu has three rides: V1 is the first crowd, V2 has realistic people, and V3 adds real recorded sound. This browser version leaves out some of the desktop version’s haze, reflections and soft shadowing.</p>
+  <p class="dim">Characters: Microsoft Rocketbox, <a href="LICENSE-Rocketbox.md">MIT licence</a>. Textures, models and sky: Poly Haven, CC0. V3 sounds: BigSoundBank (Joseph Sardin) and Wikimedia Commons, CC0. Made with <a href="https://godotengine.org/license/">Godot Engine</a>.</p>
+</div></main>
+<script>
+(function () {
+  const $ = id => document.getElementById(id), mb = n => Math.round(n / 1e6) + ' MB';
+  const start = $('start'), status = $('status'), canvas = $('canvas');
+  let list, build, got = 0, began = false;
+  const fail = m => { $('error').textContent = m; $('error').hidden = false; start.disabled = true; status.textContent = ''; };
+  const real = window.fetch.bind(window);
+  const total = () => build.parts.reduce((a, p) => a + p.size, list.engines[build.engine].gz_size);
+  async function part(url) { // download, counting bytes, then unzip
+    const res = await real(url);
+    if (!res.ok) throw new Error('Could not download ' + url + ' (HTTP ' + res.status + ').');
+    const rd = res.body.getReader(), bits = [];
+    for (;;) { const r = await rd.read(); if (r.done) break; bits.push(r.value); got += r.value.length; const f = Math.min(1, got / total()); $('fill').style.width = f * 100 + '%'; status.textContent = f < 1 ? 'Downloading ' + mb(got) + ' of ' + mb(total()) : 'Starting. This can take a few seconds.'; }
+    const blob = new Blob(bits), h = new Uint8Array(await blob.slice(0, 2).arrayBuffer());
+    return h[0] === 0x1f && h[1] === 0x8b ? blob.stream().pipeThrough(new DecompressionStream('gzip')) : blob.stream();
+  }
+  // Godot asks for one engine file and one game file. Both are stored zipped, and the game is split to fit GitHub's file limit.
+  window.fetch = function (input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (build && /index\.wasm(\?|$)/.test(url)) return part('engine/' + build.engine + '/engine-gz.wasm').then(s => new Response(s, { headers: { 'Content-Type': 'application/wasm' } }));
+    if (build && /index\.pck(\?|$)/.test(url)) return Promise.all(build.parts.map(p => part('builds/' + build.key + '/' + p.file))).then(ss => {
+      let i = 0, rd = ss[0].getReader();
+      return new Response(new ReadableStream({ async pull(c) { for (;;) { const r = await rd.read(); if (!r.done) return c.enqueue(r.value); if (++i >= ss.length) return c.close(); rd = ss[i].getReader(); } } }));
+    });
+    return real(input, init);
+  };
+  start.addEventListener('click', function () {
+    if (began) return; began = true; start.disabled = true; $('pick').disabled = true; $('bar').hidden = false; status.textContent = 'Downloading';
+    const exe = 'engine/' + build.engine + '/index', sizes = { 'index.pck': build.pck_size }; sizes[exe + '.wasm'] = list.engines[build.engine].wasm_size;
+    canvas.hidden = false;
+    new Engine({ args: [], canvas: canvas, canvasResizePolicy: 2, executable: exe, mainPack: 'index.pck', fileSizes: sizes, focusCanvas: true, ensureCrossOriginIsolationHeaders: false, gdextensionLibs: [] })
+      .startGame().then(() => { $('cover').hidden = true; $('full').hidden = false; canvas.focus(); })
+      .catch(e => { canvas.hidden = true; fail('The ride could not start: ' + (e && e.message || e) + ' Reload the page to try again.'); });
+  });
+  $('full').addEventListener('click', () => { const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); if (p && p.catch) p.catch(() => {}); canvas.focus(); });
+  document.addEventListener('fullscreenchange', () => { $('full').hidden = !!document.fullscreenElement; });
+  canvas.addEventListener('pointerdown', () => canvas.focus());
+  function choose(k) { build = list.builds.find(b => b.key === k) || list.builds[0]; status.textContent = mb(total()) + ' download'; }
+  real('versions.json', { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }).then(m => {
+    list = m; choose(location.hash.slice(1));
+    if (m.builds.length > 1) { const s = $('pick'); m.builds.forEach(b => s.add(new Option(b.key + ': ' + b.title, b.key, false, b === build))); s.hidden = false; s.onchange = () => { location.hash = s.value; location.reload(); }; }
+    return new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'engine/' + build.engine + '/index.js'; s.onload = ok; s.onerror = () => no(new Error('the engine loader is missing')); document.head.appendChild(s); });
+  }).then(() => {
+    const miss = Engine.getMissingFeatures({ threads: false }); if (typeof DecompressionStream === 'undefined') miss.push('DecompressionStream');
+    if (miss.length) fail('This browser is missing something the game needs: ' + miss.join(', ') + '. Try a current Chrome, Edge, Firefox or Safari on a computer.'); else start.disabled = false;
+  }).catch(e => fail('The page could not load its build list (' + e.message + '). Reload to try again.'));
+})();
+</script>
+</body>
+</html>
